@@ -78,6 +78,19 @@ const CONFIG = {
   doa: "Ya Allah, berkatilah ikatan pertunangan ini. Permudahkanlah segala urusan mereka berdua, satukanlah hati mereka dalam kasih sayang dan rahmat-Mu, dan sampaikanlah mereka ke jinjang pelamin dengan penuh keberkatan. Aamiin ya Rabbal 'alamin.",
 
   rsvp: {
+    // ── GOOGLE FORM (recommended) ─────────────────────────────────────────
+    // RSVPs go into your Google Form; the Ucapan section shows the answers live.
+    // Form questions, IN THIS ORDER: Nama · Kehadiran (options "Hadir" / "Tidak Hadir")
+    //                                · Bilangan Tetamu (short answer) · Ucapan (paragraph)
+    googleForm: {
+      // Form ⋮ → "Get pre-filled link" → fill ALL 4 answers → Get link → Copy → paste here
+      prefillLink: "https://docs.google.com/forms/d/e/1FAIpQLSdYUSJ0bmK3ejLQxJsA6zTC4cGAJUmB_M9Ql1M1idUMrnG8lw/viewform?usp=pp_url&entry.334137481=Nama&entry.931665683=Hadir&entry.1001095195=1&entry.1137877752=Ucapan",
+      // Responses sheet read as CSV. The sheet must be shared "Anyone with the link → Viewer".
+      // (A "Publish to web" CSV link also works here.)
+      responsesCsv: "https://docs.google.com/spreadsheets/d/1J8IlGMBLElVu6ioi2bIjAsLMv_RFZS3tbeNVGpD-vSc/gviz/tq?tqx=out:csv&gid=1567357792"
+    },
+
+    // ── or GOOGLE APPS SCRIPT (alternative, see google-apps-script.gs) ──
     // Google Sheet "Web app" URL (see google-apps-script.gs for the 5-minute setup).
     // When set: RSVPs are saved to your sheet and the Ucapan section shows them live.
     // Leave "" to send RSVPs by WhatsApp instead.
@@ -750,7 +763,60 @@ function renderWishes(list, note){
     : `<p class="form-note">${note||'Jadilah yang pertama menghantar ucapan.'}</p>`;
 }
 let liveWishes = [];
+
+/* ---- Google Form: read entry IDs from the pre-filled link (order: nama, kehadiran, bilangan, ucapan) ---- */
+const GF = (function(g){
+  if(!g || !g.prefillLink) return null;
+  try{
+    const u = new URL(g.prefillLink.trim());
+    const ids = [...u.searchParams.keys()].filter(k=>/^entry\.\d+$/.test(k));
+    if(ids.length < 3) return null;
+    return { action: u.origin + u.pathname.replace(/\/(viewform|formResponse)$/,'') + '/formResponse',
+             ids, csv: (g.responsesCsv||'').trim() };
+  }catch(e){ return null; }
+})(C.rsvp.googleForm);
+
+function parseCSV(t){
+  const rows=[]; let row=[], f='', q=false;
+  for(let i=0;i<t.length;i++){ const c=t[i];
+    if(q){ if(c==='"'){ if(t[i+1]==='"'){ f+='"'; i++; } else q=false; } else f+=c; }
+    else if(c==='"') q=true; else if(c===','){ row.push(f); f=''; }
+    else if(c==='\n'){ row.push(f); rows.push(row); row=[]; f=''; } else if(c!=='\r') f+=c; }
+  if(f || row.length){ row.push(f); rows.push(row); }
+  return rows;
+}
+let pending = [];   // wishes sent from this phone, shown until the published sheet catches up
+async function loadFormWishes(){
+  const r = await fetch(GF.csv + (GF.csv.includes('?')?'&':'?') + 't=' + Date.now());
+  const rows = parseCSV(await r.text()).filter(r=>r.some(c=>c.trim()));
+  if(!rows.length) return { wishes:[], tetamu:0 };
+  const h = rows[0].map(x=>x.toLowerCase());
+  const col = (words, fb) => { const i=h.findIndex(x=>words.some(w=>x.includes(w))); return i>=0 ? i : fb; };
+  const cN=col(['nama','name'],1), cK=col(['kehadiran','hadir','attend'],2), cB=col(['bilangan','tetamu','guest','pax'],3),
+        cU=col(['ucapan','wish','doa','mesej','message'],4), cP=col(['papar','show'],-1);
+  let tetamu=0; const wishes=[];
+  rows.slice(1).forEach(r=>{
+    const att=(r[cK]||'').trim().toLowerCase();
+    if(att==='hadir') tetamu += parseInt(r[cB],10)||0;
+    const hide = cP>=0 && (r[cP]||'').trim().toUpperCase()==='TIDAK';
+    if((r[cU]||'').trim() && !hide) wishes.push({ name:(r[cN]||'').trim(), message:r[cU].trim() });
+  });
+  return { wishes: wishes.reverse(), tetamu };
+}
+function showCount(n){ const el=$('#wishCount'); if(n){ el.hidden=false; el.textContent=`${n} tetamu akan hadir`; } }
+
 async function loadWishes(){
+  if(GF){
+    if(!GF.csv){ renderWishes(pending); return; }
+    if(!liveWishes.length && !pending.length) renderWishes([], 'Memuatkan ucapan…');
+    try{
+      const d = await loadFormWishes();
+      pending = pending.filter(p=>!d.wishes.some(w=>w.name===p.name && w.message===p.message));
+      liveWishes = [...pending, ...d.wishes];
+      renderWishes(liveWishes); showCount(d.tetamu);
+    }catch(e){ if(!liveWishes.length) renderWishes(pending, 'Ucapan tidak dapat dimuatkan buat masa ini.'); }
+    return;
+  }
   if(!SHEET){ renderWishes(C.wishes); return; }
   renderWishes([], 'Memuatkan ucapan…');
   try{
@@ -763,6 +829,7 @@ async function loadWishes(){
   }catch(e){ renderWishes([], 'Ucapan tidak dapat dimuatkan buat masa ini.'); }
 }
 loadWishes();
+if(GF && GF.csv) setInterval(()=>{ if(!document.hidden) loadWishes(); }, 60000);   // keep the list fresh
 
 // footer
 $('#footer').innerHTML = `
@@ -829,7 +896,7 @@ const MODALS = {
         <select id="rPax">${Array.from({length:C.rsvp.maxGuests},(_,i)=>`<option>${i+1}</option>`).join('')}</select></div>
       <div><label class="f" for="rMsg">UCAPAN (PILIHAN)</label><textarea id="rMsg" placeholder="Tulis ucapan & doa untuk ${esc(C.couple.name1)} & ${esc(C.couple.name2)}"></textarea></div>
       <p class="err" id="rErr"></p>
-      <button class="btn solid" type="submit" id="rSend" style="padding:15px">${SHEET ? 'HANTAR' : ICON.wa+'HANTAR MELALUI WHATSAPP'}</button>
+      <button class="btn solid" type="submit" id="rSend" style="padding:15px">${(SHEET || GF) ? 'HANTAR' : ICON.wa+'HANTAR MELALUI WHATSAPP'}</button>
     </form>`
 };
 const modal=$('#modal'), body=$('#sheetBody');
@@ -861,16 +928,24 @@ function bindRsvp(){
     if(att==='Hadir') t+=`\nBilangan: ${pax} orang`;
     if(msg) t+=`\nUcapan: ${msg}`;
     const waLink=`https://wa.me/${digits(C.rsvp.whatsapp)}?text=${encodeURIComponent(t)}`;
-    if(!SHEET){ window.open(waLink,'_blank'); return; }
+    if(!SHEET && !GF){ window.open(waLink,'_blank'); return; }
 
     const btn=$('#rSend'); btn.disabled=true; btn.textContent='MENGHANTAR…'; $('#rErr').textContent='';
     try{
-      // text/plain keeps this a "simple" request, so Google accepts it from any website
-      const r=await fetch(SHEET,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
-        body:JSON.stringify({nama:name,kehadiran:att,bilangan:pax,ucapan:msg})});
-      const data=await r.json();
-      if(!data.ok) throw new Error(data.error||'failed');
-      if(msg){ liveWishes.unshift({name,message:msg}); renderWishes(liveWishes); }
+      if(GF){
+        // Post straight into the Google Form (same as a guest filling it in)
+        const fd=new URLSearchParams();
+        [name, att, pax, msg].forEach((v,i)=>{ if(GF.ids[i]) fd.append(GF.ids[i], v); });
+        await fetch(GF.action,{method:'POST',mode:'no-cors',body:fd});
+        if(msg){ pending.unshift({name,message:msg}); liveWishes.unshift({name,message:msg}); renderWishes(liveWishes); }
+      } else {
+        // text/plain keeps this a "simple" request, so Google accepts it from any website
+        const r=await fetch(SHEET,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},
+          body:JSON.stringify({nama:name,kehadiran:att,bilangan:pax,ucapan:msg})});
+        const data=await r.json();
+        if(!data.ok) throw new Error(data.error||'failed');
+        if(msg){ liveWishes.unshift({name,message:msg}); renderWishes(liveWishes); }
+      }
       body.innerHTML = head('Terima Kasih') + `
         <p class="lead" style="margin:6px 0 10px">${esc(name)}, ${att==='Hadir'
           ? `kehadiran anda (${esc(pax)} orang) telah direkodkan. Kami menantikan kedatangan anda!`
