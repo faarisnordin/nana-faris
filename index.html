@@ -118,9 +118,13 @@ const CONFIG = {
     { name: "Mak Long",          message: "Semoga berkekalan dan sentiasa dalam rahmat Allah. Tahniah!" }
   ],
 
-  // Background music. Upload an mp3 next to index.html and put its name here,
-  // e.g. "music.mp3". Leave "" to hide the music button.
+  // Background music — choose ONE:
+  //  • YouTube: paste the video link (or just its ID). Starts when the doors open.
+  musicYoutube: "https://www.youtube.com/watch?v=8cL2z1vEAiM",   // Kisah Cinta Kita – Hafiz (violin cover by ila Violinsta)
+  musicStartAt: 0,                 // seconds to skip at the start of the video
+  //  • MP3: upload it next to index.html and put its name here, e.g. "music.mp3" (used instead of YouTube if set)
   music: "",
+  // Leave both "" to hide the music button.
 
   footerNote: "Terima kasih atas doa & kehadiran anda"
 };
@@ -347,6 +351,8 @@ body.opened .music{opacity:1;pointer-events:auto}
 .music svg{width:22px;height:22px}
 .music.playing svg{animation:spin 4s linear infinite}
 .music.hidden{display:none}
+/* YouTube music player: kept on the page but out of sight */
+.yt-music{position:fixed;left:0;bottom:0;width:200px;height:200px;opacity:0;pointer-events:none;z-index:-1;overflow:hidden}
 @keyframes spin{to{transform:rotate(360deg)}}
 
 /* ---------- tap hint ---------- */
@@ -1002,14 +1008,52 @@ function downloadICS(){
 /* ==========================================================
    MUSIC
    ========================================================== */
-const mBtn=$('#musicBtn'); let audio=null;
+const mBtn=$('#musicBtn');
+let music=null;            // { play(), pause(), isPlaying() }
+let userPaused=false;      // guest pressed pause: don't auto-resume
+
 if(C.music){
-  audio=new Audio(C.music); audio.loop=true; audio.preload='auto';
-  mBtn.classList.remove('hidden');
+  // ---- MP3 file ----
+  const audio=new Audio(C.music); audio.loop=true; audio.preload='auto';
+  music={ play:()=>audio.play().catch(()=>{}), pause:()=>audio.pause(), isPlaying:()=>!audio.paused };
   const sync=()=>mBtn.classList.toggle('playing',!audio.paused);
   audio.addEventListener('play',sync); audio.addEventListener('pause',sync);
-  mBtn.addEventListener('click',()=>audio.paused?audio.play().catch(()=>{}):audio.pause());
   audio.addEventListener('error',()=>mBtn.classList.add('hidden'));
+} else {
+  // ---- YouTube ----
+  const ytId=(()=>{ const s=(C.musicYoutube||'').trim(); if(!s) return '';
+    const m=s.match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([\w-]{11})/); return m?m[1]:(/^[\w-]{11}$/.test(s)?s:''); })();
+  if(ytId){
+    let player=null, ready=false, wantPlay=false, playing=false;
+    const box=document.createElement('div'); box.className='yt-music'; box.innerHTML='<div id="ytPlayer"></div>';
+    document.body.appendChild(box);
+    window.onYouTubeIframeAPIReady=()=>{
+      player=new YT.Player('ytPlayer',{ width:200, height:200, videoId:ytId,
+        playerVars:{ autoplay:0, controls:0, disablekb:1, fs:0, loop:1, playlist:ytId, playsinline:1,
+                     rel:0, start:Math.max(0,parseInt(C.musicStartAt,10)||0) },
+        events:{
+          onReady:()=>{ ready=true; player.setVolume(70); if(wantPlay){ player.unMute(); player.playVideo(); } },
+          onStateChange:e=>{ playing = e.data===YT.PlayerState.PLAYING || e.data===YT.PlayerState.BUFFERING;
+                             mBtn.classList.toggle('playing', playing); },
+          onError:()=>mBtn.classList.add('hidden')
+        }});
+    };
+    const s=document.createElement('script'); s.src='https://www.youtube.com/iframe_api'; document.head.appendChild(s);
+    music={ play:()=>{ wantPlay=true; if(ready){ player.unMute(); player.playVideo(); } },
+            pause:()=>{ wantPlay=false; if(ready) player.pauseVideo(); },
+            isPlaying:()=>playing || (wantPlay && !ready) };
+  }
+}
+if(music){
+  mBtn.classList.remove('hidden');
+  mBtn.addEventListener('click',()=>{ if(music.isPlaying()){ userPaused=true; music.pause(); } else { userPaused=false; music.play(); } });
+  // pause while the guest switches to another app, resume when they come back
+  let wasPlaying=false;
+  document.addEventListener('visibilitychange',()=>{
+    if(!opened) return;
+    if(document.hidden){ wasPlaying=music.isPlaying(); if(wasPlaying) music.pause(); }
+    else if(wasPlaying && !userPaused) music.play();
+  });
 }
 
 /* ==========================================================
@@ -1022,7 +1066,7 @@ function openInvite(){
   if(opened) return; opened=true;
   const cover=$('#cover'); cover.classList.add('open');
   document.body.classList.remove('locked'); document.body.classList.add('opened');
-  if(audio) audio.play().catch(()=>{});
+  if(music) music.play();
   setTimeout(()=>{ cover.style.display='none'; }, 1700);
 }
 $('#openBtn').addEventListener('click',openInvite);
