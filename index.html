@@ -319,6 +319,20 @@ body.opened .music{opacity:1;pointer-events:auto}
 .music.hidden{display:none}
 @keyframes spin{to{transform:rotate(360deg)}}
 
+/* ---------- tap hint ---------- */
+.tap-hint{position:fixed;z-index:39;left:50%;bottom:calc(var(--nav-h) + 14px + env(safe-area-inset-bottom));
+  transform:translateX(-50%);display:flex;align-items:center;gap:6px;white-space:nowrap;
+  font-family:"Tenor Sans",sans-serif;font-size:9.5px;letter-spacing:.22em;color:var(--olive);
+  background:rgba(255,255,255,.85);border:1px solid var(--blush);border-radius:30px;padding:7px 12px 7px 16px;
+  box-shadow:0 4px 14px rgba(110,107,87,.15);pointer-events:none;opacity:0;transition:opacity .6s}
+.tap-hint svg{width:14px;height:14px;animation:bob 1.6s ease-in-out infinite}
+body.opened .tap-hint{opacity:1;transition-delay:2.2s}
+body.opened .tap-hint.gone{opacity:0;transition-delay:0s}
+@keyframes bob{50%{transform:translateY(3px)}}
+.card{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.card a,.card button,.card input,.card select,.card textarea,.card .wishes{cursor:auto}
+.card a,.card button{cursor:pointer}
+
 /* ---------- modal sheet ---------- */
 .modal{position:fixed;inset:0;z-index:200;display:flex;align-items:flex-end;justify-content:center;
   background:rgba(60,58,45,.42);opacity:0;pointer-events:none;transition:opacity .3s}
@@ -403,6 +417,10 @@ textarea{resize:vertical;min-height:90px}
 <button class="music hidden" id="musicBtn" aria-label="Main / henti muzik">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3a9 9 0 0 1 9 9"/><path d="M12 6.5A5.5 5.5 0 0 1 17.5 12"/></svg>
 </button>
+
+<!-- tap hint -->
+<div class="tap-hint" id="tapHint" aria-hidden="true">KETIK SKRIN UNTUK SETERUSNYA
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></div>
 
 <!-- bottom navigation -->
 <nav class="layer nav" aria-label="Menu">
@@ -906,6 +924,35 @@ function openInvite(){
 }
 $('#openBtn').addEventListener('click',openInvite);
 $('#seal').addEventListener('click',openInvite);
+
+/* ==========================================================
+   TAP ANYWHERE → NEXT PAGE
+   Taps on buttons, links, forms and the wishes list keep working as normal.
+   Long sections are paged one screen at a time; the last page taps back to the top.
+   ========================================================== */
+const PAGES = ['#hero','#jemputan','#butiran','#aturcara','#doa','#kiraan','#ucapan','#footer'];
+const hint = $('#tapHint');
+function nextPage(){
+  const y = window.scrollY, vh = window.innerHeight;
+  const navH = $('.nav').offsetHeight || 0;
+  const maxY = document.documentElement.scrollHeight - vh;
+  if(y >= maxY - 4){ window.scrollTo({top:0,behavior:'smooth'}); return; }
+  const card = $('#card');   // offsetTop ignores the fade-up animation offset
+  const tops = PAGES.map(s=>$(s)).filter(Boolean).map(el=>el.offsetTop + card.offsetTop);
+  const nextTop = tops.find(t => t > y + 8);
+  const screenBottom = y + vh - navH;                    // what's visible above the bottom bar
+  // next page starts on (or just below) this screen → go to it; otherwise page one screen down
+  const target = Math.min(nextTop != null && nextTop <= screenBottom + 180 ? nextTop : screenBottom - 60, maxY);
+  window.scrollTo({top: Math.max(target, y + 1), behavior:'smooth'});
+}
+$('#card').addEventListener('click', e=>{
+  if(!opened || modal.classList.contains('show')) return;
+  if(e.target.closest('a,button,input,select,textarea,label,.wishes,[data-modal]')) return;
+  const sel = window.getSelection && String(window.getSelection());
+  if(sel) return;                                        // user was selecting text
+  if(hint){ hint.classList.add('gone'); }
+  nextPage();
+});
 
 /* ==========================================================
    SCROLL REVEAL
